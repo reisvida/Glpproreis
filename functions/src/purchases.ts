@@ -10,12 +10,99 @@ import {
   writeAudit,
 } from "./lib";
 
-// REIS GÁS PRO — Compras: recebimento.
-// Só o recebimento confirmado atualiza estoque e custo de aquisição.
-// O pedido de compra, sozinho, não mexe em nada.
+// REIS GÁS PRO — Compras: criação e recebimento.
+// createPurchase cria o pedido de compra e os itens numa única transação,
+// validando fornecedor e produtos da empresa. O pedido de compra, sozinho,
+// não mexe em estoque nem em custo — só o recebimento confirmado (abaixo)
+// atualiza estoque e custo de aquisição.
 // Método de custo: último custo de aquisição (o costPriceCents do produto
 // passa a ser o custo unitário do recebimento, e o histórico fica em
 // product_prices). A venda congela esse custo no item (sale_items.unitCostCents).
+
+export const createPurchase = onCall(async (request) => {
+  const caller = requireCaller(request);
+  requireRoles(caller, ["OWNER", "MANAGER", "STOCK"]);
+  const data = request.data as {
+    branchId?: string;
+    supplierId?: string;
+    entryInvoiceNumber?: string | null;
+    items?: { productId: string; quantity: number; unitCostCents: number }[];
+  };
+  const branchId = assertNonEmptyString(data.branchId ?? caller.branchId, "branchId");
+  const supplierId = assertNonEmptyString(data.supplierId, "supplierId");
+  const items = data.items ?? [];
+  if (items.length === 0) {
+    throw new HttpsError("invalid-argument", "A compra precisa de ao menos um item.");
+  }
+  for (const item of items) {
+    assertNonEmptyString(item.productId, "items[].productId");
+    if (typeof item.quantity !== "number" || item.quantity <= 0) {
+      throw new HttpsError("invalid-argument", "items[].quantity deve ser maior que zero.");
+    }
+    assertCents(item.unitCostCents, "items[].unitCostCents");
+  }
+
+  const purchaseRef = db.collection("purchases").doc();
+  const totalCents = items.reduce(
+    (sum, item) => sum + Math.round(item.quantity * item.unitCostCents),
+    0,
+  );
+  await db.runTransaction(async (tx) => {
+    const supplierSnap = await tx.get(db.collection("suppliers").doc(supplierId));
+    if (!supplierSnap.exists) {
+      throw new HttpsError("not-found", "Fornecedor não encontrado.");
+    }
+    const supplier = supplierSnap.data() as FirebaseFirestore.DocumentData;
+    if (supplier.companyId !== caller.companyId) {
+      throw new HttpsError("permission-denied", "Fornecedor de outra empresa.");
+    }
+    for (const item of items) {
+      const productSnap = await tx.get(db.collection("products").doc(item.productId));
+      if (!productSnap.exists) {
+        throw new HttpsError("not-found", `Produto ${item.productId} não encontrado.`);
+      }
+      const product = productSnap.data() as FirebaseFirestore.DocumentData;
+      if (product.companyId !== caller.companyId) {
+        throw new HttpsError("permission-denied", "Produto de outra empresa.");
+      }
+    }
+    tx.set(purchaseRef, {
+      companyId: caller.companyId,
+      branchId,
+      supplierId,
+      status: "ORDERED",
+      totalCents,
+      entryInvoiceNumber: data.entryInvoiceNumber ?? null,
+      receivedAt: null,
+      createdBy: caller.uid,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    for (const item of items) {
+      const itemRef = db.collection("purchase_items").doc();
+      tx.set(itemRef, {
+        purchaseId: purchaseRef.id,
+        companyId: caller.companyId,
+        productId: item.productId,
+        quantity: item.quantity,
+        unitCostCents: item.unitCostCents,
+        totalCents: Math.round(item.quantity * item.unitCostCents),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+    writeAudit(tx, {
+      companyId: caller.companyId,
+      userId: caller.uid,
+      operation: "INSERT",
+      tableName: "purchases",
+      recordId: purchaseRef.id,
+      newData: { supplierId, totalCents, status: "ORDERED" },
+      reason: "Pedido de compra criado",
+    });
+  });
+
+  return { purchaseId: purchaseRef.id, totalCents, status: "ORDERED" };
+});
 
 export const receivePurchase = onCall(async (request) => {
   const caller = requireCaller(request);
