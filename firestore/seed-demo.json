@@ -1,0 +1,135 @@
+{
+  "_meta": {
+    "companyId": "demo-company-0001",
+    "howToImport": "Importar somente num projeto Firebase de demonstração, com a conta de serviço de demonstração. Ver README.md.",
+    "warning": "DEMO — dados de demonstração apenas. Nunca importar em produção. Todos os nomes, telefones e valores são fictícios e marcados como DEMO."
+  },
+  "branches": [
+    {
+      "city": "Barra Mansa",
+      "companyId": "demo-company-0001",
+      "id": "demo-branch-0001",
+      "isHeadquarters": true,
+      "name": "DEMO — Unidade Vista Alegre",
+      "neighborhood": "Vista Alegre",
+      "state": "RJ"
+    }
+  ],
+  "call_logs": [
+    {
+      "channel": "PHONE",
+      "companyId": "demo-company-0001",
+      "customerId": "demo-customer-0001",
+      "direction": "INBOUND",
+      "id": "demo-call-0001",
+      "phoneNumber": "+55 24 90000-0001"
+    }
+  ],
+  "companies": [
+    {
+      "cnpj": null,
+      "currency": "BRL",
+      "id": "demo-company-0001",
+      "name": "DEMO — Vista Alegre Gás (demonstração)",
+      "timezone": "America/Sao_Paulo",
+      "tradeName": "DEMO Vista Alegre Gás"
+    }
+  ],
+  "customers": [
+    {
+      "active": true,
+      "companyId": "demo-company-0001",
+      "id": "demo-customer-0001",
+      "kind": "RESIDENTIAL",
+      "name": "DEMO — Cliente Residencial",
+      "personType": "PF",
+      "phone": "+55 24 90000-0001"
+    },
+    {
+      "active": true,
+      "companyId": "demo-company-0001",
+      "id": "demo-customer-0002",
+      "kind": "COMMERCIAL",
+      "name": "DEMO — Restaurante Exemplo",
+      "personType": "PJ",
+      "phone": "+55 24 90000-0002",
+      "tradeName": "DEMO Restaurante"
+    }
+  ],
+  "gas_vouchers": [
+    {
+      "code": "DEMO-VG-0001",
+      "companyId": "demo-company-0001",
+      "customerId": "demo-customer-0001",
+      "id": "demo-voucher-0001",
+      "productId": "demo-product-p13",
+      "quantity": 1,
+      "status": "ISSUED"
+    }
+  ],
+  "products": [
+    {
+      "active": true,
+      "category": "GLP",
+      "companyId": "demo-company-0001",
+      "costPriceCents": 8500,
+      "cylinderControlled": true,
+      "id": "demo-product-p13",
+      "minStock": 10,
+      "name": "DEMO — GLP P13",
+      "salePriceCents": 11000,
+      "sku": "DEMO-GLP-P13",
+      "unit": "un"
+    },
+    {
+      "active": true,
+      "category": "GLP",
+      "companyId": "demo-company-0001",
+      "costPriceCents": 32000,
+      "cylinderControlled": true,
+      "id": "demo-product-p45",
+      "minStock": 2,
+      "name": "DEMO — GLP P45",
+      "salePriceCents": 39000,
+      "sku": "DEMO-GLP-P45",
+      "unit": "un"
+    },
+    {
+      "active": true,
+      "category": "Acessórios",
+      "companyId": "demo-company-0001",
+      "costPriceCents": 2500,
+      "cylinderControlled": false,
+      "id": "demo-product-reg",
+      "minStock": 5,
+      "name": "DEMO — Regulador de gás",
+      "salePriceCents": 4500,
+      "sku": "DEMO-REG-001",
+      "unit": "un"
+    }
+  ],
+  "payment_fees": [
+    {
+      "id": "demo-fee-credit",
+      "companyId": "demo-company-0001",
+      "method": "CREDIT",
+      "brand": null,
+      "installments": null,
+      "feePercent": 0,
+      "feeFixedCents": 500,
+      "active": true,
+      "note": "DEMO — taxa padrão R$ 5,00 fixa por pagamento no cartão, editável em Configurações. Não é a taxa real de nenhuma maquininha."
+    },
+    {
+      "id": "demo-fee-debit",
+      "companyId": "demo-company-0001",
+      "method": "DEBIT",
+      "brand": null,
+      "installments": null,
+      "feePercent": 0,
+      "feeFixedCents": 500,
+      "active": true,
+      "note": "DEMO — taxa padrão R$ 5,00 fixa por pagamento no cartão, editável em Configurações."
+    }
+  ]
+}

@@ -1,0 +1,349 @@
+rules_version = '2';
+
+// REIS GÁS PRO — Firestore Security Rules (Fase 1)
+// Papéis via Custom Claims (request.auth.token.role), definidas SOMENTE pelo
+// backend (Cloud Functions / Admin SDK). O documento profiles/{uid} espelha
+// role e companyId para as regras. O cliente nunca define o próprio papel:
+// a troca de role/companyId em profiles só é permitida ao OWNER, e a Claim
+// só muda no backend.
+// Dinheiro: inteiro em centavos. Datas: Timestamp.
+// stock_balances: sem escrita pelo cliente — só Cloud Functions (Admin SDK).
+// audit_logs: só leitura (OWNER/MANAGER); escrita só via Admin SDK.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+
+    function companyId() {
+      return profile().companyId;
+    }
+
+    function role() {
+      return request.auth.token.role;
+    }
+
+    function isOwnerOrManager() {
+      return role() in ['OWNER', 'MANAGER'];
+    }
+
+    function isStaff() {
+      return role() in ['OWNER', 'MANAGER', 'CASHIER', 'STOCK', 'SALESPERSON'];
+    }
+
+    function sameCompany(cId) {
+      return isSignedIn() && cId == companyId();
+    }
+
+    function incomingCompany() {
+      return request.resource.data.companyId;
+    }
+
+    // --- Empresa e unidade ---
+
+    match /companies/{companyId} {
+      allow read: if sameCompany(companyId);
+      allow update: if sameCompany(companyId) && role() == 'OWNER';
+      allow create, delete: if false;
+    }
+
+    match /branches/{branchId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany()) && isOwnerOrManager();
+      allow update: if sameCompany(resource.data.companyId) && isOwnerOrManager()
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    // --- Perfis ---
+    // Criação/alteração de perfil: só OWNER/MANAGER, e só OWNER pode mudar
+    // role ou companyId de um perfil. Desativar (active=false), não excluir.
+
+    match /profiles/{userId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany()) && isOwnerOrManager();
+      allow update: if sameCompany(resource.data.companyId) && isOwnerOrManager()
+        && request.resource.data.companyId == resource.data.companyId
+        && (request.resource.data.role == resource.data.role || role() == 'OWNER');
+      allow delete: if false;
+    }
+
+    // --- Clientes ---
+
+    match /customers/{customerId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    match /customer_addresses/{addressId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    // --- Atendimento / BINA ---
+
+    match /call_logs/{callId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany()) && isStaff();
+      allow update, delete: if false;
+    }
+
+    // --- Produtos e preços ---
+
+    match /products/{productId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'STOCK']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    match /product_prices/{priceId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK'];
+      allow update, delete: if false; // preço é histórico, não se reescreve
+    }
+
+    // --- Estoque e vasilhames ---
+
+    match /stock_balances/{balanceId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create, update, delete: if false; // só Cloud Functions (Admin SDK)
+    }
+
+    match /stock_movements/{movementId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK', 'CASHIER'];
+      allow update, delete: if false; // movimentação é histórico
+    }
+
+    match /cylinder_assets/{cylinderId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'STOCK']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    // --- Vale Gás ---
+
+    match /gas_vouchers/{voucherId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'CASHIER', 'SALESPERSON'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    // --- Fornecedores e compras ---
+
+    match /suppliers/{supplierId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'STOCK']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    match /purchases/{purchaseId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'STOCK']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager()
+        && resource.data.status == 'DRAFT';
+    }
+
+    match /purchase_items/{itemId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'STOCK'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'STOCK']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    // --- Pedidos (vendas), itens e pagamentos ---
+    // Venda nunca é apagada: sem delete em sales, sale_items e payments.
+
+    match /sales/{saleId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    match /sale_items/{itemId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'CASHIER', 'SALESPERSON'];
+      allow update, delete: if false; // pagamento registrado não se reescreve
+    }
+
+    // --- Taxas de cartão/maquininha (configuração) ---
+
+    match /payment_fees/{feeId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany()) && isOwnerOrManager();
+      allow update: if sameCompany(resource.data.companyId) && isOwnerOrManager()
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    // --- Caixa e despesas ---
+
+    match /cash_registers/{registerId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    match /cash_movements/{movementId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow update, delete: if false; // movimento de caixa é histórico
+    }
+
+    match /expenses/{expenseId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    // --- Contas bancárias e conciliação ---
+
+    match /bank_accounts/{accountId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow create: if sameCompany(incomingCompany()) && isOwnerOrManager();
+      allow update: if sameCompany(resource.data.companyId) && isOwnerOrManager()
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    match /bank_transactions/{txId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    // --- Entregas: entregador só vê as suas ---
+
+    match /delivery_orders/{orderId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && (role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER', 'STOCK']
+            || resource.data.driverId == request.auth.uid);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER'];
+      allow update: if sameCompany(resource.data.companyId)
+        && (role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER', 'STOCK']
+            || resource.data.driverId == request.auth.uid)
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    match /delivery_events/{eventId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && (role() in ['OWNER', 'MANAGER', 'SALESPERSON', 'CASHIER', 'STOCK']
+            || get(/databases/$(database)/documents/delivery_orders/$(resource.data.deliveryOrderId)).data.driverId == request.auth.uid);
+      allow create: if sameCompany(incomingCompany()) && isStaff()
+        || sameCompany(incomingCompany())
+           && get(/databases/$(database)/documents/delivery_orders/$(request.resource.data.deliveryOrderId)).data.driverId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // --- Fiscal (Fase 6; estrutura desde a Fase 1) ---
+
+    match /fiscal_documents/{docId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow create: if sameCompany(incomingCompany()) && isOwnerOrManager();
+      allow update: if sameCompany(resource.data.companyId) && isOwnerOrManager()
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if false;
+    }
+
+    match /fiscal_events/{eventId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'CASHIER'];
+      allow create: if sameCompany(incomingCompany()) && isOwnerOrManager();
+      allow update, delete: if false;
+    }
+
+    // --- Marketing ---
+
+    match /marketing_leads/{leadId} {
+      allow read: if sameCompany(resource.data.companyId);
+      allow create: if sameCompany(incomingCompany())
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON'];
+      allow update: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER', 'SALESPERSON']
+        && incomingCompany() == resource.data.companyId;
+      allow delete: if sameCompany(resource.data.companyId) && isOwnerOrManager();
+    }
+
+    // --- Auditoria: só leitura (OWNER/MANAGER); escrita só via Admin SDK ---
+
+    match /audit_logs/{logId} {
+      allow read: if sameCompany(resource.data.companyId)
+        && role() in ['OWNER', 'MANAGER'];
+      allow create, update, delete: if false;
+    }
+  }
+}
